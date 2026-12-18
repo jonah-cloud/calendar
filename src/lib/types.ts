@@ -74,6 +74,23 @@ export interface RoundResult {
   avgMs?: number;
 }
 
+/**
+ * Per-skill history, kept so the parent portal can say more than "mastered or
+ * not", and so practice can adapt. `recent` holds the last dozen FIRST-attempt
+ * results for this skill; a retry after the coach's walkthrough is practice,
+ * not a second score, so it never lands here.
+ */
+export interface SkillStat {
+  /** first-attempt questions ever answered on this skill */
+  seen: number;
+  /** of those, how many were right */
+  correct: number;
+  /** the last 12 first-attempt results, newest last */
+  recent: boolean[];
+  /** ISO date of the last time this skill was worked */
+  lastWorked: string;
+}
+
 export interface SubjectProgress {
   level: number; // current working level (1-based)
   placed: boolean; // has taken placement
@@ -83,6 +100,8 @@ export interface SubjectProgress {
   history: RoundResult[];
   /** unit keys whose interactive concept lesson has been completed */
   lessons?: string[];
+  /** unit key -> how that one skill is actually going */
+  skills?: Record<string, SkillStat>;
 }
 
 /** The kid-built buddy character — their personal animated guide.

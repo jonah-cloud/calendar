@@ -1,6 +1,47 @@
 import { MASTERY_PCT, ROUND_SIZE, subjectById } from "./content";
 import { sample, shuffle, staticQ, todayISO } from "./rand";
-import type { Kid, LevelDef, Question, SubjectId, SubjectProgress, UnitDef } from "./types";
+import type { Kid, LevelDef, Question, SkillStat, SubjectId, SubjectProgress, UnitDef } from "./types";
+
+/* ───────────────── how one skill is going ───────────────── */
+
+export type SkillState = "mastered" | "developing" | "struggling" | "untouched";
+
+/** how many first-attempt results we keep per skill */
+export const RECENT_WINDOW = 12;
+/** below this share correct, a skill counts as not landing yet */
+const STRUGGLE_PCT = 0.5;
+/** ...but only once there is enough evidence to say so */
+const STRUGGLE_MIN = 4;
+
+export const skillAccuracy = (st?: SkillStat): number | null =>
+  st && st.recent.length ? st.recent.filter(Boolean).length / st.recent.length : null;
+
+/**
+ * One of four plain-language states, which is what the parent portal shows:
+ * not started, worked on but not landing, starting to get it, or mastered.
+ *
+ * Struggling deliberately outranks mastered. A skill that was mastered months
+ * ago and is now being missed should come back round, not sit behind a tick.
+ */
+export function skillState(prog: SubjectProgress, key: string): SkillState {
+  const st = prog.skills?.[key];
+  if (!st || st.seen === 0) return "untouched";
+  const acc = skillAccuracy(st) ?? 0;
+  if (st.recent.length >= STRUGGLE_MIN && acc < STRUGGLE_PCT) return "struggling";
+  if (prog.mastered.includes(key)) return "mastered";
+  return "developing";
+}
+
+/** A struggling skill gets its concept lesson again before more practice. */
+export const needsReteach = (prog: SubjectProgress, key: string): boolean =>
+  skillState(prog, key) === "struggling";
+
+export const SKILL_STATE_LABEL: Record<SkillState, string> = {
+  mastered: "Mastered",
+  developing: "Starting to get it",
+  struggling: "Needs more practice",
+  untouched: "Not started",
+};
 
 export const unitKey = (level: number, unitId: string) => `L${level}:${unitId}`;
 
@@ -13,13 +54,32 @@ export function maxLevel(subject: SubjectId): number {
   return subjectById(subject).levels.length;
 }
 
-/** The next unmastered unit at the kid's current level, or null if level is complete. */
-export function nextUnit(kid: Kid, subject: SubjectId): { unit: UnitDef; level: number } | null {
+/**
+ * What to work on next at the kid's current level.
+ *
+ * A skill they are getting wrong comes back BEFORE anything new, with
+ * `reteach` set so the session shows the concept lesson again. Otherwise it is
+ * the next unmastered unit, and null once the level is complete.
+ */
+export function nextUnit(
+  kid: Kid,
+  subject: SubjectId
+): { unit: UnitDef; level: number; reteach: boolean } | null {
   const prog = kid.subjects[subject];
   const lvl = levelOf(subject, prog.level);
+  const slipping = lvl.units.find((u) => skillState(prog, unitKey(lvl.n, u.id)) === "struggling");
+  if (slipping) return { unit: slipping, level: lvl.n, reteach: true };
   const unit = lvl.units.find((u) => !prog.mastered.includes(unitKey(lvl.n, u.id)));
-  if (unit) return { unit, level: lvl.n };
+  if (unit) return { unit, level: lvl.n, reteach: false };
   return null;
+}
+
+/** Which block (unit) of the current level they are on, 1-based. */
+export function blockInLevel(kid: Kid, subject: SubjectId): { block: number; of: number } {
+  const prog = kid.subjects[subject];
+  const lvl = levelOf(subject, prog.level);
+  const done = lvl.units.filter((u) => prog.mastered.includes(unitKey(lvl.n, u.id))).length;
+  return { block: Math.min(done + 1, lvl.units.length), of: lvl.units.length };
 }
 
 /** How far through the whole subject (all levels' units) the kid is, 0..1 */
@@ -29,14 +89,24 @@ export function subjectCompletion(kid: Kid, subject: SubjectId): number {
   return kid.subjects[subject].mastered.length / total;
 }
 
-/** Generate a full round of questions for a unit. */
-export function buildRound(unit: UnitDef, masteredBefore: boolean): Question[] {
-  const difficulty = masteredBefore ? 0.8 : 0.45;
+/**
+ * Generate a full round for a unit, pitched at how that skill is actually
+ * going. A struggling skill starts well back and climbs gently, so the child
+ * gets a run of wins before it asks anything hard again; a mastered one starts
+ * high. The aim throughout is the ~80-85% success zone.
+ */
+export function buildRound(
+  unit: UnitDef,
+  masteredBefore: boolean,
+  state: SkillState = "untouched"
+): Question[] {
+  const difficulty =
+    state === "struggling" ? 0.15 : masteredBefore ? 0.8 : state === "developing" ? 0.35 : 0.45;
+  const ramp = state === "struggling" ? 0.2 : 0.4;
   const qs: Question[] = [];
   if (unit.gen) {
     for (let i = 0; i < ROUND_SIZE; i++) {
-      // ramp difficulty through the round — keeps the ~80-85% success zone
-      qs.push(unit.gen(Math.min(1, difficulty + (i / ROUND_SIZE) * 0.4)));
+      qs.push(unit.gen(Math.min(1, difficulty + (i / ROUND_SIZE) * ramp)));
     }
     return qs;
   }
@@ -65,27 +135,38 @@ export function totalDueReviews(kid: Kid): number {
 }
 
 /** Build a mixed review round from due units. */
-export function buildReviewRound(kid: Kid, subject: SubjectId): { questions: Question[]; units: string[] } {
+export function buildReviewRound(
+  kid: Kid,
+  subject: SubjectId
+): { questions: Question[]; units: string[]; questionUnits: string[] } {
   const due = dueReviews(kid, subject);
   const subjectDef = subjectById(subject);
-  const units: UnitDef[] = [];
+  const units: { unit: UnitDef; key: string }[] = [];
   for (const key of due) {
     const [lStr, uid] = key.split(":");
     const lvl = subjectDef.levels[parseInt(lStr.slice(1)) - 1];
     const u = lvl?.units.find((x) => x.id === uid);
-    if (u) units.push(u);
+    if (u) units.push({ unit: u, key });
   }
-  if (units.length === 0) return { questions: [], units: [] };
-  const questions: Question[] = [];
+  if (units.length === 0) return { questions: [], units: [], questionUnits: [] };
+  // keep each question paired with the skill it came from, so a review round
+  // credits the right skills rather than smearing one score across all of them
+  const paired: { q: Question; key: string }[] = [];
   let i = 0;
-  while (questions.length < ROUND_SIZE) {
-    const u = units[i % units.length];
-    if (u.gen) questions.push(u.gen(0.7));
-    else if (u.bank && u.bank.length) questions.push(staticQ(u.bank[Math.floor(Math.random() * u.bank.length)]));
+  while (paired.length < ROUND_SIZE) {
+    const { unit: u, key } = units[i % units.length];
+    if (u.gen) paired.push({ q: u.gen(0.7), key });
+    else if (u.bank && u.bank.length)
+      paired.push({ q: staticQ(u.bank[Math.floor(Math.random() * u.bank.length)]), key });
     i++;
     if (i > 100) break;
   }
-  return { questions: shuffle(questions).slice(0, ROUND_SIZE), units: due };
+  const picked = shuffle(paired).slice(0, ROUND_SIZE);
+  return {
+    questions: picked.map((p) => p.q),
+    units: due,
+    questionUnits: picked.map((p) => p.key),
+  };
 }
 
 /** Placement ladder: 2 questions per level, climbing until they miss. */

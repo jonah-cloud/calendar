@@ -5,7 +5,7 @@ import CoachCharacter from "../components/CoachCharacter";
 import { AnswerTile, BigButton, Confetti, KidBg } from "../components/Ui";
 import WorkedExample from "../components/WorkedExample";
 import LessonFlow from "../components/LessonFlow";
-import { MASTERY_PCT, subjectById } from "../lib/content";
+import { MASTERY_PCT, ROUND_SIZE, subjectById } from "../lib/content";
 import { interactiveFor } from "../lib/content/interactive";
 import { themeForUnit, type MissionTheme } from "../lib/content/mathLessons";
 import { coachFor, randomOops, randomPraise, randomZoom } from "../lib/coaches";
@@ -27,6 +27,7 @@ import {
   buildRound,
   nextUnit,
   scorePlacement,
+  skillState,
   unitKey,
 } from "../lib/engine";
 import { pick } from "../lib/rand";
@@ -57,21 +58,27 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
   const round = useMemo(() => {
     if (mode === "placement") {
       const p = buildPlacement(subject);
-      return { questions: p.questions, levels: p.levels, unitLabel: "Placement Adventure", reviewUnits: [] as string[], key: "placement", unit: null as UnitDef | null };
+      return { questions: p.questions, levels: p.levels, unitLabel: "Placement Adventure", reviewUnits: [] as string[], key: "placement", unit: null as UnitDef | null, questionUnits: [] as string[], reteach: false };
     }
     if (mode === "review") {
       const r = buildReviewRound(kid, subject);
-      return { questions: r.questions, levels: [], unitLabel: "Review Round", reviewUnits: r.units, key: "review", unit: null };
+      return { questions: r.questions, levels: [], unitLabel: "Review Round", reviewUnits: r.units, key: "review", unit: null, questionUnits: r.questionUnits, reteach: false };
     }
     const nu = nextUnit(kid, subject);
-    if (!nu) return { questions: [] as Question[], levels: [], unitLabel: "All done!", reviewUnits: [], key: "done", unit: null };
+    if (!nu) return { questions: [] as Question[], levels: [], unitLabel: "All done!", reviewUnits: [], key: "done", unit: null, questionUnits: [] as string[], reteach: false };
+    const key = unitKey(nu.level, nu.unit.id);
+    // pitch the round at how this skill is actually going, not just whether it
+    // has been mastered once
+    const state = skillState(kid.subjects[subject], key);
     return {
-      questions: buildRound(nu.unit, false),
+      questions: buildRound(nu.unit, false, state),
       levels: [],
       unitLabel: `${nu.unit.emoji} ${nu.unit.title}`,
       reviewUnits: [],
-      key: unitKey(nu.level, nu.unit.id),
+      key,
       unit: nu.unit,
+      questionUnits: Array(ROUND_SIZE).fill(key) as string[],
+      reteach: nu.reteach,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -81,7 +88,10 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
     () => (mode === "learn" && round.unit ? interactiveFor(subject, round.unit) : null),
     [mode, round.unit, subject]
   );
-  const lessonAlreadyDone = (kid.subjects[subject].lessons ?? []).includes(round.key);
+  // a skill they are getting wrong gets taught again, even though the lesson
+  // was marked done the first time through
+  const lessonAlreadyDone =
+    (kid.subjects[subject].lessons ?? []).includes(round.key) && !round.reteach;
   /** read questions aloud automatically for pre-readers */
   const autoRead = subject === "reading" && kid.subjects.reading.level <= 2;
 
@@ -259,6 +269,24 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
     reallyNext();
   };
 
+  /**
+   * Split a round's first-attempt results back out by skill. A learn round is
+   * all one skill; a review round mixes several, and each should be credited
+   * with its own questions rather than the round's overall score.
+   */
+  const tallyPerSkill = (questionUnits: string[], results: boolean[]) => {
+    const out: Record<string, { seen: number; correct: number; results: boolean[] }> = {};
+    results.forEach((right, i) => {
+      const key = questionUnits[i];
+      if (!key) return;
+      const row = (out[key] ??= { seen: 0, correct: 0, results: [] });
+      row.seen += 1;
+      row.correct += right ? 1 : 0;
+      row.results.push(right);
+    });
+    return out;
+  };
+
   const finish = (finalAnswers: boolean[]) => {
     const correct = finalAnswers.filter(Boolean).length;
     const minutes = Math.max(1, Math.round((Date.now() - startRef.current) / 60000));
@@ -281,6 +309,7 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
         mode,
         reviewedUnits: round.reviewUnits,
         avgMs,
+        perSkill: tallyPerSkill(round.questionUnits, finalAnswers),
       });
     }
     setFinished(true);

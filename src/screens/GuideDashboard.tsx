@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
 import type { View } from "../App";
-import { SUBJECTS } from "../lib/content";
+import { SUBJECTS, gradeForLevel, subjectById } from "../lib/content";
 import { WORKSHOPS } from "../lib/content/workshops";
-import { accuracyLastNDays, subjectCompletion } from "../lib/engine";
+import {
+  accuracyLastNDays,
+  blockInLevel,
+  skillAccuracy,
+  skillState,
+  subjectCompletion,
+  unitKey,
+  type SkillState,
+} from "../lib/engine";
+import { bookById } from "../lib/content/course/lessons";
+import type { Kid, SubjectDef, SubjectProgress } from "../lib/types";
 import { todayISO, uid } from "../lib/rand";
 import { getPreferredVoice, listVoices, setPreferredVoice, speak } from "../lib/speech";
 import { READS_PER_DAY, useStore } from "../lib/store";
@@ -91,65 +101,7 @@ export default function GuideDashboard({ go }: { go: (v: View) => void }) {
         </div>
 
         {/* PROGRESS */}
-        {tab === "progress" && (
-          <div className="mt-5 space-y-5">
-            {state.kids.map((kid) => {
-              const day = kid.days[today];
-              const week = Object.entries(kid.days)
-                .filter(([d]) => d >= addDaysISO(today, -6))
-                .reduce((n, [, v]) => n + v.minutes, 0);
-              return (
-                <div key={kid.id} className="card p-5">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="w-12 h-12 rounded-full flex items-center justify-center text-2xl"
-                      style={{ background: kid.color + "22", border: `3px solid ${kid.color}` }}
-                    >
-                      {kid.emoji}
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-extrabold text-lg text-gray-800">{kid.name}</div>
-                      <div className="text-xs text-gray-500">
-                        Today: {day?.blocks ?? 0}/{state.settings.blocksPerDay} blocks ·{" "}
-                        {Math.round(day?.minutes ?? 0)} min · This week: {Math.round(week)} min ·
-                        🔥 {kid.streak.count} streak · ⚡{kid.bucks}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4">
-                    {SUBJECTS.map((s) => {
-                      const prog = kid.subjects[s.id];
-                      const acc = accuracyLastNDays(prog, 7);
-                      const comp = subjectCompletion(kid, s.id);
-                      return (
-                        <div key={s.id} className="rounded-2xl p-3" style={{ background: s.soft }}>
-                          <div className="flex justify-between items-center">
-                            <span className="font-bold text-sm" style={{ color: s.color }}>
-                              {s.emoji} {s.name}
-                            </span>
-                            <span className="text-xs font-bold text-gray-600">
-                              {prog.placed ? `Level ${prog.level}` : "not placed yet"}
-                            </span>
-                          </div>
-                          <div className="h-2 bg-white/70 rounded-full mt-2 overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${comp * 100}%`, background: s.color }} />
-                          </div>
-                          <div className="text-[11px] text-gray-600 mt-1">
-                            {prog.mastered.length} skills mastered
-                            {acc !== null && ` · ${Math.round(acc * 100)}% accuracy (7d)`}
-                            {s.id === "math" && fluency(prog.history) !== null && (
-                              <> · ⚡{fluency(prog.history)}s avg answer</>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {tab === "progress" && <ProgressPanel />}
 
         {/* APPROVALS */}
         {tab === "literacy" && <LiteracyPanel />}
@@ -736,6 +688,315 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="rounded-2xl bg-white p-3 text-center">
       <div className="text-[11px] font-black uppercase tracking-wide text-gray-400">{label}</div>
       <div className="font-black text-xl text-gray-800">{value}</div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════ *
+ * Progress: where each child is in every track, and how each individual
+ * skill is actually going.
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/** The course books line up one-to-one with grades 1 through 5. */
+const COURSE_GRADE: Record<string, string> = {
+  math1: "1st grade",
+  math2: "2nd grade",
+  math3: "3rd grade",
+  math4: "4th grade",
+  math5: "5th grade",
+};
+
+const STATE_STYLE: Record<SkillState, { dot: string; bg: string; text: string; label: string }> = {
+  mastered: { dot: "#16a34a", bg: "#f0fdf4", text: "#15803d", label: "Mastered" },
+  developing: { dot: "#f59e0b", bg: "#fffbeb", text: "#b45309", label: "Getting it" },
+  struggling: { dot: "#ef4444", bg: "#fef2f2", text: "#b91c1c", label: "Needs practice" },
+  untouched: { dot: "#d1d5db", bg: "#f9fafb", text: "#9ca3af", label: "Not started" },
+};
+
+/** The four states, counted across a set of skills. */
+function tallyStates(prog: SubjectProgress, keys: string[]) {
+  const out: Record<SkillState, number> = { mastered: 0, developing: 0, struggling: 0, untouched: 0 };
+  for (const k of keys) out[skillState(prog, k)] += 1;
+  return out;
+}
+
+function StateBar({ counts, total }: { counts: Record<SkillState, number>; total: number }) {
+  const order: SkillState[] = ["mastered", "developing", "struggling", "untouched"];
+  return (
+    <div className="h-2.5 rounded-full overflow-hidden flex bg-gray-100">
+      {order.map((k) =>
+        counts[k] ? (
+          <div key={k} style={{ width: `${(counts[k] / total) * 100}%`, background: STATE_STYLE[k].dot }} />
+        ) : null
+      )}
+    </div>
+  );
+}
+
+/** Did this child do work in this subject today? */
+function workedToday(prog: SubjectProgress, today: string) {
+  const rounds = prog.history.filter((r) => r.date === today && r.mode !== "placement");
+  const minutes = rounds.reduce((n, r) => n + r.minutes, 0);
+  const correct = rounds.reduce((n, r) => n + r.correct, 0);
+  const total = rounds.reduce((n, r) => n + r.total, 0);
+  return { rounds: rounds.length, minutes, correct, total, done: rounds.length > 0 };
+}
+
+function SubjectRow({ kid, subject }: { kid: Kid; subject: SubjectDef }) {
+  const [open, setOpen] = useState(false);
+  const prog = kid.subjects[subject.id];
+  const today = todayISO();
+  const def = subjectById(subject.id);
+  const lvl = def.levels[Math.min(prog.level, def.levels.length) - 1];
+  const { block, of } = blockInLevel(kid, subject.id);
+  const grade = gradeForLevel(subject.id, prog.level);
+  const day = workedToday(prog, today);
+
+  const levelKeys = lvl.units.map((u) => unitKey(lvl.n, u.id));
+  const counts = tallyStates(prog, levelKeys);
+  const needsWork = levelKeys.filter((k) => skillState(prog, k) === "struggling").length;
+
+  return (
+    <div className="rounded-2xl overflow-hidden" style={{ border: `2px solid ${subject.color}22` }}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full p-3 text-left"
+        style={{ background: subject.soft }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-xl">{subject.emoji}</span>
+          <span className="font-black text-gray-800 flex-1">{subject.name}</span>
+          {day.done ? (
+            <span className="text-[11px] font-black rounded-lg px-2 py-1 bg-green-100 text-green-700">
+              ✓ done today
+            </span>
+          ) : (
+            <span className="text-[11px] font-black rounded-lg px-2 py-1 bg-gray-100 text-gray-400">
+              not yet today
+            </span>
+          )}
+          <span className="font-black text-sm" style={{ color: subject.color }}>
+            {open ? "▾" : "▸"}
+          </span>
+        </div>
+
+        {prog.placed ? (
+          <>
+            <div className="text-sm font-bold text-gray-700 mt-1.5">
+              Level {prog.level} · {lvl.name}
+              <span className="font-black" style={{ color: subject.color }}>
+                {" "}· Block {block} of {of}
+              </span>
+            </div>
+            <div className="text-xs font-bold text-gray-500">
+              {grade ? `≈ ${grade} level` : "no grade equivalent"}
+              {day.done && ` · ${day.rounds} round${day.rounds === 1 ? "" : "s"}, ${day.correct}/${day.total} right`}
+            </div>
+            <div className="mt-2">
+              <StateBar counts={counts} total={levelKeys.length} />
+            </div>
+            {needsWork > 0 && (
+              <div className="text-[11px] font-black text-red-600 mt-1">
+                ⚠ {needsWork} skill{needsWork === 1 ? "" : "s"} being re-taught
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-sm font-bold text-gray-500 mt-1.5">Not placed yet</div>
+        )}
+      </button>
+
+      {open && (
+        <div className="p-3 bg-white space-y-3">
+          {def.levels.map((L) => {
+            const keys = L.units.map((u) => unitKey(L.n, u.id));
+            const c = tallyStates(prog, keys);
+            const isCurrent = L.n === prog.level;
+            const g = gradeForLevel(subject.id, L.n);
+            return (
+              <div
+                key={L.n}
+                className="rounded-xl p-2.5"
+                style={{
+                  background: isCurrent ? subject.soft : "#fff",
+                  border: `2px solid ${isCurrent ? subject.color : "#eef0f4"}`,
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-black text-sm text-gray-800">
+                    Level {L.n} · {L.name}
+                  </span>
+                  {g && <span className="text-[11px] font-bold text-gray-400">≈ {g}</span>}
+                  {isCurrent && (
+                    <span className="text-[10px] font-black rounded px-1.5 py-0.5 text-white" style={{ background: subject.color }}>
+                      HERE
+                    </span>
+                  )}
+                  <span className="ml-auto text-[11px] font-black text-gray-400">
+                    {c.mastered}/{keys.length} mastered
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                  {L.units.map((u) => {
+                    const key = unitKey(L.n, u.id);
+                    const st = skillState(prog, key);
+                    const style = STATE_STYLE[st];
+                    const stat = prog.skills?.[key];
+                    const acc = skillAccuracy(stat);
+                    return (
+                      <div
+                        key={u.id}
+                        className="rounded-lg px-2 py-1.5 flex items-center gap-2"
+                        style={{ background: style.bg }}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: style.dot }} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-bold text-[13px] text-gray-800 truncate">
+                            {u.emoji} {u.title}
+                          </span>
+                          <span className="block text-[11px] font-bold" style={{ color: style.text }}>
+                            {style.label}
+                            {stat && acc !== null && ` · ${Math.round(acc * 100)}% of last ${stat.recent.length}`}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProgressPanel() {
+  const { state } = useStore();
+  const today = todayISO();
+
+  return (
+    <div className="mt-5 space-y-5">
+      {/* what the colours mean */}
+      <div className="card p-3 flex flex-wrap gap-x-4 gap-y-1.5 justify-center">
+        {(["mastered", "developing", "struggling", "untouched"] as SkillState[]).map((k) => (
+          <span key={k} className="flex items-center gap-1.5 text-xs font-bold text-gray-600">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ background: STATE_STYLE[k].dot }} />
+            {STATE_STYLE[k].label}
+          </span>
+        ))}
+      </div>
+
+      {state.kids.map((kid) => {
+        const day = kid.days[today];
+        const week = Object.entries(kid.days)
+          .filter(([d]) => d >= addDaysISO(today, -6))
+          .reduce((n, [, v]) => n + v.minutes, 0);
+        const subjectsDoneToday = SUBJECTS.filter((s) => workedToday(kid.subjects[s.id], today).done).length;
+
+        // the extra tracks, which have their own ladders
+        const f = kid.fluency;
+        const fGrade = f?.placed ? gradeDef(f.grade as GradeId) : undefined;
+        const fTotal = f?.placed ? weeksIn(f.grade as GradeId) : 0;
+        const fToday = (f?.days[today] ?? []).length;
+        const sp = kid.spelling;
+        const spList = sp ? listByNumber(Math.min(sp.list, TOTAL_LISTS)) : undefined;
+        const spToday = (sp?.history ?? []).filter((r) => r.date === today).length;
+        const course = kid.course;
+        const courseBook = course ? bookById(course.book) : undefined;
+
+        return (
+          <div key={kid.id} className="card p-5">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-12 h-12 rounded-full flex items-center justify-center text-2xl"
+                style={{ background: kid.color + "22", border: `3px solid ${kid.color}` }}
+              >
+                {kid.emoji}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="font-extrabold text-lg text-gray-800">{kid.name}</div>
+                <div className="text-xs text-gray-500">
+                  Today: {day?.blocks ?? 0}/{state.settings.blocksPerDay} blocks ·{" "}
+                  {Math.round(day?.minutes ?? 0)} min · This week: {Math.round(week)} min · 🔥{" "}
+                  {kid.streak.count} streak · ⚡{kid.bucks}
+                </div>
+                <div className="text-xs font-black mt-0.5" style={{ color: subjectsDoneToday ? "#15803d" : "#9ca3af" }}>
+                  {subjectsDoneToday} of {SUBJECTS.length} subjects worked today
+                </div>
+              </div>
+            </div>
+
+            {/* the other ladders, which do not live on the subject map */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4">
+              <TrackCard
+                title="Daily Reading"
+                emoji="📖"
+                color="#0d9488"
+                line={fGrade ? `${fGrade.label} · Week ${Math.min(f!.week, fTotal)} of ${fTotal}` : "Not started"}
+                sub={
+                  fGrade
+                    ? `goal ${wcpmTarget(fGrade, Math.min(f!.week, fTotal))} wpm${f!.bestWcpm ? ` · best ${Math.round(f!.bestWcpm)}` : ""}`
+                    : "pick a grade to begin"
+                }
+                done={fToday >= READS_PER_DAY}
+                doneLabel={`${fToday}/${READS_PER_DAY} reads`}
+              />
+              <TrackCard
+                title="Spelling"
+                emoji="✏️"
+                color="#7c3aed"
+                line={sp ? `Week ${Math.min(sp.list, TOTAL_LISTS)} of ${TOTAL_LISTS}` : "Not started"}
+                sub={spList ? spList.title : "—"}
+                done={spToday > 0}
+                doneLabel={spToday ? `${spToday} test${spToday === 1 ? "" : "s"}` : "no test yet"}
+              />
+              <TrackCard
+                title="Math Course Book"
+                emoji="📘"
+                color="#f97316"
+                line={courseBook ? `${courseBook.title} · Lesson ${course!.lesson}` : "Not started"}
+                sub={courseBook ? `≈ ${COURSE_GRADE[courseBook.id] ?? "—"}` : "—"}
+                done={false}
+                doneLabel=""
+              />
+            </div>
+
+            {/* the seven subjects */}
+            <div className="space-y-2 mt-4">
+              {SUBJECTS.map((s) => (
+                <SubjectRow key={s.id} kid={kid} subject={s} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TrackCard({
+  title, emoji, color, line, sub, done, doneLabel,
+}: {
+  title: string; emoji: string; color: string; line: string; sub: string; done: boolean; doneLabel: string;
+}) {
+  return (
+    <div className="rounded-2xl p-3" style={{ background: "#fff", border: `2px solid ${color}33` }}>
+      <div className="flex items-center gap-1.5">
+        <span>{emoji}</span>
+        <span className="font-black text-xs uppercase tracking-wide" style={{ color }}>{title}</span>
+      </div>
+      <div className="font-black text-sm text-gray-800 mt-1 leading-tight">{line}</div>
+      <div className="text-[11px] font-bold text-gray-400">{sub}</div>
+      {doneLabel && (
+        <div
+          className="text-[11px] font-black mt-1.5 rounded-lg px-2 py-0.5 inline-block"
+          style={{ background: done ? "#dcfce7" : "#f3f4f6", color: done ? "#15803d" : "#9ca3af" }}
+        >
+          {done ? "✓ " : ""}{doneLabel}
+        </div>
+      )}
     </div>
   );
 }

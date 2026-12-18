@@ -20,6 +20,25 @@ export const SUBJECTS: SubjectDef[] = [
 export const subjectById = (id: SubjectId): SubjectDef =>
   SUBJECTS.find((s) => s.id === id)!;
 
+/**
+ * Roughly which school grade each level's content lines up with, for the
+ * parent portal. Null where a grade equivalent would be made up: Spanish and
+ * Music are not taught on a US grade ladder, so claiming one would be noise.
+ */
+const GRADE_BY_LEVEL: Record<SubjectId, (string | null)[]> = {
+  math: ["Kindergarten", "1st grade", "2nd grade", "3rd grade", "4th grade", "5th grade"],
+  reading: ["Kindergarten", "1st grade", "2nd grade", "3rd grade", "4th grade", "5th grade"],
+  science: ["Kindergarten", "1st grade", "2nd grade", "3rd grade", "4th grade", "5th grade"],
+  history: ["Kindergarten", "1st grade", "2nd grade", "3rd grade", "4th grade", "5th grade"],
+  geography: ["Kindergarten", "1st grade", "2nd grade", "3rd grade", "4th grade", "5th grade"],
+  spanish: [null, null, null, null, null, null],
+  music: [null, null, null, null, null, null],
+};
+
+/** The grade a subject's level lines up with, or null where none applies. */
+export const gradeForLevel = (subject: SubjectId, level: number): string | null =>
+  GRADE_BY_LEVEL[subject]?.[level - 1] ?? null;
+
 export const MASTERY_PCT = 0.9; // Alpha-style: 90% to master
 export const REVIEW_PASS_PCT = 0.8;
 export const ROUND_SIZE = 10; // 10 questions; 9/10 = mastery

@@ -17,7 +17,7 @@ export const READS_PER_DAY = 3;
 import { migrateBuddy } from "./buddy";
 import { SUBJECTS } from "./content";
 import { addDays, todayISO, uid } from "./rand";
-import { isMastery } from "./engine";
+import { RECENT_WINDOW, isMastery } from "./engine";
 
 const KEY = "spark-academy-v1";
 
@@ -119,6 +119,8 @@ export type Action =
       mode: "learn" | "review" | "placement";
       reviewedUnits?: string[];
       avgMs?: number;
+      /** first-attempt tallies per skill, so each skill gets its own record */
+      perSkill?: Record<string, { seen: number; correct: number; results: boolean[] }>;
     }
   | { type: "REDEEM"; kidId: string; rewardId: string }
   | { type: "RESOLVE_REDEMPTION"; kidId: string; redemptionId: string; approve: boolean }
@@ -324,6 +326,21 @@ function reducer(state: AppState, action: Action): AppState {
           avgMs: action.avgMs,
         };
         let newProg = { ...prog, history: [...prog.history, result].slice(-500) };
+
+        // fold this round's first-attempt results into each skill's own record
+        if (action.perSkill) {
+          const skills = { ...(newProg.skills ?? {}) };
+          for (const [key, got] of Object.entries(action.perSkill)) {
+            const prev = skills[key] ?? { seen: 0, correct: 0, recent: [], lastWorked: todayISO() };
+            skills[key] = {
+              seen: prev.seen + got.seen,
+              correct: prev.correct + got.correct,
+              recent: [...prev.recent, ...got.results].slice(-RECENT_WINDOW),
+              lastWorked: todayISO(),
+            };
+          }
+          newProg = { ...newProg, skills };
+        }
 
         let bucksEarned = action.correct; // 1 buck per correct answer
         let label = `${action.subject}: ${action.correct}/${action.total} correct`;
