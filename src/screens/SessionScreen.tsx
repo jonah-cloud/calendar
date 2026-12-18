@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { View } from "../App";
 import BuddyAvatar from "../components/BuddyAvatar";
 import CoachCharacter from "../components/CoachCharacter";
-import { AnswerTile, BigButton, Confetti, KidBg } from "../components/Ui";
+import { AnswerTile, BigButton, Burst, Confetti, FlashWash, ScorePop, StreakBadge, KidBg } from "../components/Ui";
 import WorkedExample from "../components/WorkedExample";
 import LessonFlow from "../components/LessonFlow";
 import { MASTERY_PCT, ROUND_SIZE, subjectById } from "../lib/content";
@@ -96,6 +96,10 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
   const autoRead = subject === "reading" && kid.subjects.reading.level <= 2;
 
   const [idx, setIdx] = useState(0);
+  /** consecutive correct answers in this round — drives the streak badge */
+  const [streak, setStreak] = useState(0);
+  /** bumped on each correct answer so the burst remounts and replays */
+  const [celebrate, setCelebrate] = useState(0);
   const [chosen, setChosen] = useState<number | null>(null);
   const [answers, setAnswers] = useState<boolean[]>([]);
   const [fastFlags, setFastFlags] = useState<boolean[]>([]);
@@ -177,6 +181,8 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
       recordedRef.current.add(idx);
       setAnswers((a) => [...a, right]);
       setFastFlags((f) => [...f, fast]);
+      setStreak((n) => (right ? n + 1 : 0));
+      if (right) setCelebrate((n) => n + 1);
     }
     // Only first attempts feed the struggle tracker — a guided retry is
     // practice, and shouldn't count as another miss.
@@ -494,6 +500,10 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
 
   return (
     <Screen def={def}>
+      {/* a wash of green across the whole screen the moment it lands */}
+      {celebrate > 0 && chosen !== null && chosen === q?.answer && (
+        <FlashWash key={celebrate} color="#22c55e" />
+      )}
       <div className="max-w-2xl mx-auto">
         {/* top bar */}
         <div className="flex items-center gap-2 pt-2">
@@ -523,6 +533,13 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
         <div className="mt-1 h-1.5 bg-white/40 rounded-full overflow-hidden">
           <div className="h-full bg-amber-400 transition-all" style={{ width: `${timePct}%` }} />
         </div>
+
+        {/* a run of correct answers is worth saying out loud */}
+        {streak >= 2 && (
+          <div className="flex justify-center mt-2">
+            <StreakBadge streak={streak} />
+          </div>
+        )}
 
         {/* mission track (math) or unit label */}
         {isMathGame && mode !== "placement" ? (
@@ -596,7 +613,17 @@ export default function SessionScreen({ kid, subject, mode, go }: Props) {
               const isAnswer = i === q!.answer;
               const isChosen = chosen === i;
               const state = chosen === null ? "idle" : isAnswer ? "right" : isChosen ? "wrong" : "dim";
-              return <AnswerTile key={i} label={c} index={i} state={state} color={def.color} onClick={() => choose(i)} />;
+              // The correct tile is shown in the "right" state even when the
+              // child picked wrongly, so they can see the answer. Celebrate
+              // only when the tile they actually CHOSE was that one.
+              const cheering = isAnswer && isChosen && celebrate > 0;
+              return (
+                <span key={i} className="relative">
+                  {cheering && <Burst key={celebrate} seed={celebrate} />}
+                  {cheering && <ScorePop key={`p${celebrate}`} text={fastFlags[fastFlags.length - 1] ? "+1 ⚡ zoom!" : "+1 ⚡"} />}
+                  <AnswerTile label={c} index={i} state={state} color={def.color} onClick={() => choose(i)} />
+                </span>
+              );
             })}
           </div>
 

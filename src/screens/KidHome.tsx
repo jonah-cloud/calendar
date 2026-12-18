@@ -153,7 +153,19 @@ export default function KidHome({ kid, go }: { kid: Kid; go: (v: View) => void }
             const spellLine = spellingSummary(kid);
             const lvl = s.levels[prog.level - 1];
             return (
-              <div key={s.id} className="card p-4 relative overflow-hidden" style={{ borderTop: `8px solid ${s.color}` }}>
+              <div
+                key={s.id}
+                className="card card-glow p-4 relative overflow-hidden"
+                style={{
+                  // each subject gets its own wash and glow, so the plan reads
+                  // as seven different places rather than seven white boxes
+                  background: `linear-gradient(168deg, #ffffff 0%, ${s.soft} 78%, ${s.soft} 100%)`,
+                  borderTop: `8px solid ${s.color}`,
+                  ["--glow" as string]: `${s.color}55`,
+                  ["--glow-ring" as string]: `${s.color}1f`,
+                  ["--glow-edge" as string]: `${s.color}22`,
+                }}
+              >
                 {inPlan && !allDone && (
                   <span className="absolute top-3 right-3 text-[11px] font-black px-2.5 py-1 rounded-xl" style={{ background: s.soft, color: s.color }}>
                     TODAY

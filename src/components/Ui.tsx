@@ -4,7 +4,11 @@ import type { Coach } from "../lib/coaches";
 import { speak } from "../lib/speech";
 import type { SubjectDef, SubjectId } from "../lib/types";
 
-/** Playful page background: soft gradient + floating blobs. */
+/**
+ * Playful page background. The subject's colour is spun into a second and
+ * third hue so every screen gets its own sunrise rather than one tint fading
+ * to grey, and the blobs drift in those hues.
+ */
 export function KidBg({
   from,
   via = "#f5f3ff",
@@ -16,19 +20,27 @@ export function KidBg({
   children: ReactNode;
   className?: string;
 }) {
+  const alt = useMemo(() => rotateHue(from, 42), [from]);
+  const alt2 = useMemo(() => rotateHue(from, -38), [from]);
   const blobs = useMemo(
     () => [
-      { size: 190, top: "6%", left: "-7%", color: from, delay: "0s" },
-      { size: 130, top: "62%", left: "-5%", color: from, delay: "1.4s" },
-      { size: 220, top: "18%", left: "82%", color: from, delay: "0.7s" },
-      { size: 110, top: "78%", left: "86%", color: from, delay: "2.1s" },
+      { size: 210, top: "4%", left: "-8%", color: from, delay: "0s" },
+      { size: 140, top: "60%", left: "-6%", color: alt2, delay: "1.4s" },
+      { size: 240, top: "16%", left: "80%", color: alt, delay: "0.7s" },
+      { size: 120, top: "76%", left: "84%", color: from, delay: "2.1s" },
+      { size: 170, top: "40%", left: "38%", color: alt, delay: "3.2s" },
     ],
-    [from]
+    [from, alt, alt2]
   );
   return (
     <div
       className={`kid-bg ${className}`}
-      style={{ background: `linear-gradient(165deg, ${from}55 0%, ${via} 55%, ${via} 100%)` }}
+      style={{
+        background: `radial-gradient(1200px 520px at 12% -8%, ${from}66 0%, transparent 60%),
+                     radial-gradient(900px 480px at 92% 4%, ${alt}55 0%, transparent 62%),
+                     radial-gradient(900px 600px at 50% 108%, ${alt2}44 0%, transparent 60%),
+                     linear-gradient(170deg, ${from}22 0%, ${via} 48%, #ffffff 100%)`,
+      }}
     >
       {blobs.map((b, i) => (
         <span
@@ -39,8 +51,8 @@ export function KidBg({
             height: b.size,
             top: b.top,
             left: b.left,
-            background: b.color,
-            opacity: 0.22,
+            background: `radial-gradient(circle at 34% 30%, ${b.color}, ${rotateHue(b.color, 24)})`,
+            opacity: 0.2,
             animationDelay: b.delay,
           }}
         />
@@ -50,16 +62,24 @@ export function KidBg({
   );
 }
 
-/** Celebration confetti burst. */
-export function Confetti({ count = 34 }: { count?: number }) {
-  const colors = ["#f472b6", "#fbbf24", "#34d399", "#60a5fa", "#a78bfa", "#fb923c"];
+export const PARTY = [
+  "#f472b6", "#fbbf24", "#34d399", "#60a5fa", "#a78bfa",
+  "#fb923c", "#22d3ee", "#f43f5e", "#84cc16", "#e879f9",
+];
+
+/** Full-screen confetti rain, for finishing something. */
+export function Confetti({ count = 60 }: { count?: number }) {
+  const colors = PARTY;
   const pieces = useMemo(
     () =>
       Array.from({ length: count }, (_, i) => ({
         left: `${(i * 97) % 100}%`,
         color: colors[i % colors.length],
-        delay: `${(i % 9) * 0.09}s`,
+        delay: `${(i % 11) * 0.08}s`,
         dur: `${1.3 + ((i * 7) % 9) / 10}s`,
+        w: 8 + ((i * 5) % 7),
+        h: 10 + ((i * 3) % 10),
+        round: i % 3 === 0,
       })),
     [count]
   );
@@ -69,10 +89,110 @@ export function Confetti({ count = 34 }: { count?: number }) {
         <span
           key={i}
           className="confetti-piece"
-          style={{ left: p.left, background: p.color, animationDelay: p.delay, animationDuration: p.dur }}
+          style={{
+            left: p.left,
+            background: p.color,
+            width: p.w,
+            height: p.round ? p.w : p.h,
+            borderRadius: p.round ? "50%" : 3,
+            animationDelay: p.delay,
+            animationDuration: p.dur,
+          }}
         />
       ))}
     </div>
+  );
+}
+
+/**
+ * A burst that sprays outward from wherever it is mounted — used on each
+ * correct answer, so getting one right is its own small event rather than
+ * something you only hear about at the end of the round.
+ */
+export function Burst({ count = 16, seed = 0 }: { count?: number; seed?: number }) {
+  const pieces = useMemo(
+    () =>
+      Array.from({ length: count }, (_, i) => {
+        const angle = (i / count) * Math.PI * 2 + (seed % 7) * 0.3;
+        const dist = 54 + ((i * 13 + seed) % 46);
+        return {
+          dx: `${Math.cos(angle) * dist}px`,
+          dy: `${Math.sin(angle) * dist - 12}px`,
+          rot: `${((i * 73 + seed) % 360) - 180}deg`,
+          color: PARTY[(i + seed) % PARTY.length],
+          delay: `${(i % 4) * 0.025}s`,
+          round: i % 2 === 0,
+        };
+      }),
+    [count, seed]
+  );
+  return (
+    <span className="pointer-events-none absolute inset-0 overflow-visible">
+      {pieces.map((p, i) => (
+        <span
+          key={i}
+          className="burst-piece"
+          style={{
+            background: p.color,
+            borderRadius: p.round ? "50%" : 3,
+            animationDelay: p.delay,
+            ["--dx" as string]: p.dx,
+            ["--dy" as string]: p.dy,
+            ["--rot" as string]: p.rot,
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The "+1 ⚡" that floats up when an answer lands. It sits over the right end
+ * of the tile rather than above it: directly above would drift across the
+ * question's picture and get lost against it.
+ */
+export function ScorePop({ text = "+1 ⚡", color = "#15803d" }: { text?: string; color?: string }) {
+  return (
+    <span
+      className="score-pop pointer-events-none absolute right-5 top-1/2 z-30 font-black text-xl whitespace-nowrap rounded-full px-3 py-1"
+      style={{
+        color,
+        background: "rgba(255,255,255,0.92)",
+        boxShadow: "0 3px 10px -2px rgba(0,0,0,0.2)",
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** Streak badge — appears from two in a row and gets louder as it climbs. */
+export function StreakBadge({ streak }: { streak: number }) {
+  if (streak < 2) return null;
+  const hot = streak >= 5;
+  return (
+    <span
+      key={streak}
+      className="streak-in inline-flex items-center gap-1 rounded-2xl px-3 py-1.5 font-black text-white text-sm shadow-lg"
+      style={{
+        background: hot
+          ? "linear-gradient(135deg, #f59e0b, #ef4444, #ec4899)"
+          : "linear-gradient(135deg, #fbbf24, #f97316)",
+      }}
+    >
+      <span className="flame-flicker inline-block">🔥</span>
+      {streak} in a row{hot ? "!" : ""}
+    </span>
+  );
+}
+
+/** A quick wash of colour over the screen when something goes right. */
+export function FlashWash({ color = "#22c55e" }: { color?: string }) {
+  return (
+    <span
+      className="flash-wash pointer-events-none fixed inset-0 z-40"
+      style={{ background: `radial-gradient(circle at 50% 60%, ${color}55 0%, transparent 65%)` }}
+    />
   );
 }
 
@@ -182,7 +302,10 @@ export function BigButton({
       onClick={onClick}
       disabled={disabled}
       className={`btn-chunky px-6 py-4 text-xl ${className}`}
-      style={{ background: color, ["--btn-shadow" as string]: shade(color, -38) }}
+      style={{
+        background: `linear-gradient(170deg, ${shade(color, 26)} 0%, ${color} 58%, ${shade(color, -14)} 100%)`,
+        ["--btn-shadow" as string]: shade(color, -44),
+      }}
     >
       {children}
     </button>
@@ -195,4 +318,36 @@ export function shade(hex: string, amt: number): string {
   const g = Math.max(0, Math.min(255, ((n >> 8) & 0xff) + amt));
   const b = Math.max(0, Math.min(255, (n & 0xff) + amt));
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Nudge a hex colour around the colour wheel, so one subject colour can
+ * generate a whole harmonious gradient instead of fading to grey.
+ */
+export function rotateHue(hex: string, deg: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) / 255,
+    g = ((n >> 8) & 0xff) / 255,
+    b = (n & 0xff) / 255;
+  const max = Math.max(r, g, b),
+    min = Math.min(r, g, b),
+    l = (max + min) / 2,
+    d = max - min;
+  let h = 0;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  h = (h + deg + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * sat;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [rr, gg, bb] =
+    h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+    : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const to = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+  return `#${to(rr)}${to(gg)}${to(bb)}`;
 }

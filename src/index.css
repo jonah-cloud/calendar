@@ -11,7 +11,7 @@ body {
   margin: 0;
   min-height: 100%;
   font-family: ui-rounded, "Nunito", "Baloo 2", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: #f3f0ff;
+  background: #f6f2ff;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
@@ -21,13 +21,23 @@ body {
    ============================================================ */
 
 .card {
-  @apply bg-white rounded-[28px];
-  box-shadow: 0 6px 0 rgba(124, 58, 237, 0.09), 0 14px 30px -12px rgba(76, 29, 149, 0.28);
+  @apply rounded-[28px];
+  background: linear-gradient(168deg, #ffffff 0%, #fdfbff 55%, #faf7ff 100%);
+  box-shadow: 0 6px 0 rgba(124, 58, 237, 0.09), 0 16px 34px -12px rgba(76, 29, 149, 0.3);
 }
 
 .card-pop {
-  @apply bg-white rounded-[32px];
-  box-shadow: 0 8px 0 rgba(124, 58, 237, 0.12), 0 20px 40px -14px rgba(76, 29, 149, 0.35);
+  @apply rounded-[32px];
+  background: linear-gradient(168deg, #ffffff 0%, #fdfbff 60%, #f8f4ff 100%);
+  box-shadow: 0 8px 0 rgba(124, 58, 237, 0.12), 0 22px 44px -14px rgba(76, 29, 149, 0.38);
+}
+
+/* a card that glows in a subject's colour — set --glow where it is used */
+.card-glow {
+  box-shadow:
+    0 6px 0 var(--glow-edge, rgba(124, 58, 237, 0.12)),
+    0 0 0 3px var(--glow-ring, rgba(124, 58, 237, 0.1)),
+    0 18px 40px -14px var(--glow, rgba(124, 58, 237, 0.45));
 }
 
 /* Playful page background with floating blobs */
@@ -109,13 +119,25 @@ body {
 }
 .tile-right {
   border-color: #22c55e !important;
-  background: #dcfce7 !important;
-  box-shadow: 0 5px 0 #16a34a !important;
+  background: linear-gradient(165deg, #ecfdf5 0%, #d1fae5 100%) !important;
+  box-shadow: 0 5px 0 #16a34a, 0 0 0 4px rgba(34, 197, 94, 0.18) !important;
+  animation: tile-cheer 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes tile-cheer {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.045) rotate(-0.6deg); }
+  100% { transform: scale(1); }
 }
 .tile-wrong {
   border-color: #f87171 !important;
-  background: #fee2e2 !important;
+  background: linear-gradient(165deg, #fef2f2 0%, #fee2e2 100%) !important;
   box-shadow: 0 5px 0 #ef4444 !important;
+  animation: tile-nudge 0.4s ease-in-out;
+}
+@keyframes tile-nudge {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
 }
 .tile-dim {
   opacity: 0.45;
@@ -252,6 +274,72 @@ body {
 @keyframes confetti-fall {
   0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
   100% { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+}
+
+/* a burst that flies outward from where the answer was tapped */
+.burst-piece {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  animation: burst-fly 0.85s cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
+}
+@keyframes burst-fly {
+  0% { transform: translate(-50%, -50%) scale(0.3) rotate(0deg); opacity: 1; }
+  70% { opacity: 1; }
+  100% {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot));
+    opacity: 0;
+  }
+}
+
+/* the "+1 ⚡" that floats up off a correct answer */
+@keyframes score-pop {
+  0% { transform: translate(-50%, 6px) scale(0.5); opacity: 0; }
+  22% { transform: translate(-50%, -8px) scale(1.2); opacity: 1; }
+  100% { transform: translate(-50%, -46px) scale(1); opacity: 0; }
+}
+.score-pop { animation: score-pop 1.05s cubic-bezier(0.22, 0.8, 0.3, 1) forwards; }
+
+/* streak badge arriving */
+@keyframes streak-in {
+  0% { transform: scale(0.3) rotate(-14deg); opacity: 0; }
+  55% { transform: scale(1.18) rotate(5deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.streak-in { animation: streak-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+@keyframes flame-flicker {
+  0%, 100% { transform: scale(1) rotate(-3deg); }
+  50% { transform: scale(1.14) rotate(3deg); }
+}
+.flame-flicker { animation: flame-flicker 0.7s ease-in-out infinite; }
+
+/* a quick wash of colour across the screen on a correct answer */
+@keyframes flash-wash {
+  0% { opacity: 0; }
+  18% { opacity: 0.5; }
+  100% { opacity: 0; }
+}
+.flash-wash { animation: flash-wash 0.6s ease-out forwards; }
+
+/* gentle drifting sparkles on celebration screens */
+@keyframes twinkle-drift {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  25% { opacity: 0.9; }
+  100% { transform: translateY(-120px) scale(1.1); opacity: 0; }
+}
+.twinkle-drift { animation: twinkle-drift 2.6s ease-out infinite; }
+
+/* a slow hue sweep for hero surfaces */
+@keyframes hue-drift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.hue-drift {
+  background-size: 220% 220%;
+  animation: hue-drift 11s ease-in-out infinite;
 }
 
 @keyframes glow-pulse {
